@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>GPS-Regler</title>
+<meta name="claude:search" content="Web-App für Handy: misst die Geschwindigkeit per GPS und sendet sie per Bluetooth an einen micro:bit, auf dem ein PID-Regler einen Servo steuert. Sollgeschwindigkeit und Reglerparameter einstellbar. Tempomat-Bedienung mit großer Geschwindigkeitsanzeige.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root {
+    --bg: #e8eae4;
+    --surface: #f6f7f3;
+    --ink: #1b2320;
+    --muted: #55605a;
+    --line: #c6ccc3;
+    --accent: #0e5a6b;
+    --on-accent: #ffffff;
+    --ok: #2f7d4f;
+    --warn: #a86f00;
+    --stop: #b3261e;
+    --on-stop: #ffffff;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151b1a;
+      --surface: #1f2726;
+      --ink: #e7ece8;
+      --muted: #9aa6a0;
+      --line: #33403d;
+      --accent: #5bb6c9;
+      --on-accent: #0c1f24;
+      --ok: #6cc08b;
+      --warn: #e0a93a;
+      --stop: #ef7b72;
+      --on-stop: #2a0b08;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151b1a;
+    --surface: #1f2726;
+    --ink: #e7ece8;
+    --muted: #9aa6a0;
+    --line: #33403d;
+    --accent: #5bb6c9;
+    --on-accent: #0c1f24;
+    --ok: #6cc08b;
+    --warn: #e0a93a;
+    --stop: #ef7b72;
+    --on-stop: #2a0b08;
+  }
+
+  *, *::before, *::after { box-sizing: inherit; }
+  html { height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main {
+    max-width: 30rem;
+    margin: 0 auto;
+    padding: 1rem 1rem 2rem;
+    display: grid;
+    gap: 0.9rem;
+  }
+  h1 { font-size: 1.15rem; margin: 0; font-weight: 650; letter-spacing: 0.01em; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    padding: 0.3rem 0.7rem; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line);
+    font-size: 0.85rem; color: var(--muted);
+  }
+  .chip::before {
+    content: ""; width: 0.6rem; height: 0.6rem; border-radius: 50%;
+    background: var(--line);
+  }
+  .chip[data-state="ok"]   { color: var(--ink); }
+  .chip[data-state="ok"]::before   { background: var(--ok); }
+  .chip[data-state="warn"] { color: var(--ink); }
+  .chip[data-state="warn"]::before { background: var(--warn); }
+  .chip[data-state="stop"] { color: var(--ink); }
+  .chip[data-state="stop"]::before { background: var(--stop); }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.6rem;
+    padding: 1rem;
+  }
+
+  button, input { font: inherit; color: inherit; }
+  button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 3px solid var(--accent); outline-offset: 2px;
+  }
+  .btn {
+    min-height: 3.2rem; padding: 0 1.1rem;
+    border-radius: 0.5rem; border: 1px solid var(--line);
+    background: var(--surface); cursor: pointer; font-weight: 600;
+  }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .btn.stop { background: var(--stop); color: var(--on-stop); border-color: var(--stop); }
+
+  /* Geschwindigkeit */
+  .speed { text-align: left; }
+  .speed .label { color: var(--muted); font-size: 0.9rem; }
+  .speed .value {
+    font-size: clamp(4.5rem, 24vw, 7rem);
+    line-height: 1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    margin: 0.15rem 0 0;
+  }
+  .speed .unit { font-size: 1.1rem; font-weight: 500; color: var(--muted); margin-left: 0.4rem; letter-spacing: 0; }
+  .speed .value.off { color: var(--muted); }
+
+  /* Sollwert */
+  .target { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .target .label { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.4rem; }
+  .stepper { display: grid; grid-template-columns: 4rem 1fr 4rem; gap: 0.5rem; }
+  .stepper .btn { font-size: 1.8rem; padding: 0; min-height: 3.6rem; }
+  .stepper input {
+    text-align: center; font-size: 1.9rem; font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    background: transparent; border: 1px solid var(--line); border-radius: 0.5rem;
+    min-width: 0;
+  }
+
+  /* Stellung */
+  .position .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .position .label { color: var(--muted); font-size: 0.9rem; }
+  .position .pct { font-size: 1.6rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .meter {
+    margin-top: 0.5rem; height: 1.1rem; border-radius: 0.3rem;
+    background: var(--bg); border: 1px solid var(--line); overflow: hidden;
+  }
+  .meter > div { height: 100%; width: 0; background: var(--accent); transition: width 0.25s ease; }
+  .meter > div.held { background: var(--warn); }
+
+  #run { width: 100%; min-height: 4.2rem; font-size: 1.25rem; }
+
+  /* Parameter */
+  details.panel summary { cursor: pointer; font-weight: 600; }
+  .params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin-top: 0.9rem; }
+  .params label { display: grid; gap: 0.25rem; font-size: 0.9rem; color: var(--muted); }
+  .params input {
+    min-width: 0; padding: 0.6rem; font-size: 1.1rem; color: var(--ink);
+    background: transparent; border: 1px solid var(--line); border-radius: 0.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .hint { margin: 0.8rem 0 0; font-size: 0.85rem; color: var(--muted); }
+
+  #msg { min-height: 1.4rem; font-size: 0.95rem; }
+  #msg.error { color: var(--stop); font-weight: 600; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .meter > div { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GPS-Regler</h1>
+    <button id="connect" class="btn primary" type="button">Mit micro:bit verbinden</button>
+  </header>
+
+  <div class="chips" aria-live="polite">
+    <span class="chip" id="chipBt" data-state="off">Bluetooth getrennt</span>
+    <span class="chip" id="chipGps" data-state="off">GPS kein Signal</span>
+    <span class="chip" id="chipReg" data-state="off">Regler aus</span>
+  </div>
+
+  <section class="panel speed" aria-label="Geschwindigkeit">
+    <div class="label">Gemessen per GPS</div>
+    <p class="value off" id="ist">–<span class="unit">km/h</span></p>
+
+    <div class="target">
+      <div class="label" id="sollLabel">Sollgeschwindigkeit in km/h</div>
+      <div class="stepper">
+        <button class="btn" id="sollMinus" type="button" aria-label="Sollgeschwindigkeit um 1 verringern">−</button>
+        <input id="soll" type="number" inputmode="decimal" min="0" max="250" step="1" value="50" aria-labelledby="sollLabel">
+        <button class="btn" id="sollPlus" type="button" aria-label="Sollgeschwindigkeit um 1 erhöhen">+</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel position" aria-label="Servostellung">
+    <div class="row">
+      <span class="label">Servostellung vom Regler</span>
+      <span class="pct" id="pct">0 %</span>
+    </div>
+    <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="meterWrap">
+      <div id="meter"></div>
+    </div>
+  </section>
+
+  <button id="run" class="btn primary" type="button" disabled>Regler starten</button>
+
+  <details class="panel">
+    <summary>Reglerparameter</summary>
+    <div class="params">
+      <label>Kp
+        <input id="kp" type="number" inputmode="decimal" min="0" max="99" step="0.05" value="2">
+      </label>
+      <label>Ki
+        <input id="ki" type="number" inputmode="decimal" min="0" max="99" step="0.05" value="0.2">
+      </label>
+      <label>Kd
+        <input id="kd" type="number" inputmode="decimal" min="0" max="99" step="0.05" value="0.5">
+      </label>
+    </div>
+    <p class="hint">Änderungen gelten sofort, auch während der Regler läuft. Erst Kp einstellen, dann Ki, zuletzt Kd.</p>
+  </details>
+
+  <div id="msg" role="status" aria-live="polite"></div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+  var RX_CHAR = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"; // Handy schreibt hierhin
+  var TX_CHAR = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"; // micro:bit meldet hierüber
+  var STORE_KEY = "gps-regler-einstellungen";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var ui = {
+    connect: $("connect"), chipBt: $("chipBt"), chipGps: $("chipGps"), chipReg: $("chipReg"),
+    ist: $("ist"), soll: $("soll"), minus: $("sollMinus"), plus: $("sollPlus"),
+    pct: $("pct"), meter: $("meter"), meterWrap: $("meterWrap"),
+    run: $("run"), kp: $("kp"), ki: $("ki"), kd: $("kd"), msg: $("msg")
+  };
+
+  var state = {
+    connected: false,
+    running: false,
+    lockUntil: 0,       // Rückmeldungen des micro:bit kurz ignorieren, damit die Anzeige nicht flackert
+    ist: null,
+    lastFix: 0,
+    stellung: 0,
+    mbStatus: 0
+  };
+
+  var device = null, rx = null, tx = null;
+  var queue = Promise.resolve();
+  var rxBuffer = "";
+  var watchId = null;
+  var wakeLock = null;
+
+  /* ---------- Einstellungen merken ---------- */
+  function loadSettings() {
+    try {
+      var s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+      if (!s) return;
+      if (isFinite(s.soll)) ui.soll.value = s.soll;
+      if (isFinite(s.kp)) ui.kp.value = s.kp;
+      if (isFinite(s.ki)) ui.ki.value = s.ki;
+      if (isFinite(s.kd)) ui.kd.value = s.kd;
+    } catch (e) { /* Speicher nicht verfügbar: Standardwerte bleiben */ }
+  }
+  function saveSettings() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        soll: num(ui.soll), kp: num(ui.kp), ki: num(ui.ki), kd: num(ui.kd)
+      }));
+    } catch (e) { /* ignorieren */ }
+  }
+
+  function num(input) {
+    var v = parseFloat(String(input.value).replace(",", "."));
+    return isFinite(v) ? v : 0;
+  }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  /* ---------- Meldungen ---------- */
+  function say(text, isError) {
+    ui.msg.textContent = text || "";
+    ui.msg.className = isError ? "error" : "";
+  }
+
+  /* ---------- Senden (nacheinander, damit Bluetooth nicht blockiert) ---------- */
+  function send(line) {
+    if (!rx) return;
+    var data = new TextEncoder().encode(line + "\n");
+    queue = queue.then(function () {
+      if (!rx) return;
+      return rx.writeValueWithoutResponse ? rx.writeValueWithoutResponse(data) : rx.writeValue(data);
+    }).catch(function () { /* einzelne Pakete dürfen verloren gehen, der Watchdog am micro:bit sichert ab */ });
+  }
+
+  function sendSoll() { send("S" + Math.round(clamp(num(ui.soll), 0, 250) * 10)); }
+  function sendParams() {
+    send("K" + Math.round(clamp(num(ui.kp), 0, 99) * 100) + "," +
+              Math.round(clamp(num(ui.ki), 0, 99) * 100) + "," +
+              Math.round(clamp(num(ui.kd), 0, 99) * 100));
+    sendSoll();
+  }
+
+  /* ---------- Bluetooth ---------- */
+  async function connect() {
+    if (!navigator.bluetooth) {
+      say("Dieser Browser unterstützt Web Bluetooth nicht. Bitte Chrome auf Android verwenden und die Seite über https öffnen.", true);
+      return;
+    }
+    var picked = false;
+    try {
+      say("Gerät wird gesucht …");
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "BBC micro:bit" }],
+        optionalServices: [NUS]
+      });
+      picked = true;
+      device.addEventListener("gattserverdisconnected", onDisconnected);
+      var server = await device.gatt.connect();
+      var service = await server.getPrimaryService(NUS);
+      // Beim micro:bit sind die beiden UART-Kennungen nicht wie beim Nordic-Standard belegt:
+      // erkannt wird deshalb an den Eigenschaften, welche zum Schreiben und welche zum Melden dient
+      var chars = await service.getCharacteristics();
+      rx = null; tx = null;
+      chars.forEach(function (c) {
+        var p = c.properties;
+        if ((p.notify || p.indicate) && !tx) tx = c;
+        else if ((p.write || p.writeWithoutResponse) && !rx) rx = c;
+      });
+      if (!rx || !tx) throw new Error("UART-Kennungen nicht gefunden");
+      tx.addEventListener("characteristicvaluechanged", onNotify);
+      await tx.startNotifications();
+
+      state.connected = true;
+      queue = Promise.resolve();
+      send("R0");
+      sendParams();
+      startGps();
+      requestWakeLock();
+      say("Verbunden mit " + (device.name || "micro:bit") + ".");
+    } catch (e) {
+      var detail = e ? (e.name + ": " + (e.message || "")) : "unbekannt";
+      if (e && e.name === "NotFoundError" && !picked) {
+        say("Keine Auswahl getroffen.");
+      } else if (e && e.name === "NotFoundError") {
+        say("micro:bit gefunden, aber der UART-Dienst fehlt. Läuft das Bluetooth-Programm auf dem micro:bit? (" + detail + ")", true);
+      } else {
+        say("Verbindung fehlgeschlagen (" + detail + "). Pairing-Einstellung im Programm, alte Kopplung in den Android-Bluetooth-Einstellungen und micro:bit-Anzeige prüfen.", true);
+      }
+      try { if (device && device.gatt && device.gatt.connected) device.gatt.disconnect(); } catch (x) { /* ignorieren */ }
+      rx = null; tx = null;
+      state.connected = false;
+    }
+    render();
+  }
+
+  function onDisconnected() {
+    var wasRunning = state.running;
+    state.connected = false;
+    state.running = false;
+    rx = null; tx = null;
+    if (wasRunning) {
+      say("Verbindung verloren. Der Regler am micro:bit ist gestoppt, der Servo fährt in die sichere Stellung.", true);
+    } else {
+      say("Bluetooth-Verbindung getrennt.");
+    }
+    render();
+  }
+
+  function onNotify(ev) {
+    rxBuffer += new TextDecoder().decode(ev.target.value);
+    var idx;
+    while ((idx = rxBuffer.indexOf("\n")) >= 0) {
+      var line = rxBuffer.slice(0, idx).trim();
+      rxBuffer = rxBuffer.slice(idx + 1);
+      if (line.charAt(0) === "A") {
+        var p = line.slice(1).split(",");
+        if (p.length === 3) {
+          state.stellung = clamp(parseFloat(p[0]) || 0, 0, 100);
+          state.mbStatus = parseInt(p[2], 10) || 0;
+          if (Date.now() > state.lockUntil || state.mbStatus === 3) {
+            state.running = state.mbStatus === 1 || state.mbStatus === 2;
+          }
+          render();
+        }
+      }
+    }
+    if (rxBuffer.length > 200) rxBuffer = "";
+  }
+
+  /* ---------- GPS ---------- */
+  function startGps() {
+    if (watchId !== null) return;
+    if (!navigator.geolocation) {
+      say("Dieser Browser bietet keine Standortabfrage.", true);
+      return;
+    }
+    watchId = navigator.geolocation.watchPosition(onFix, onGpsError, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 5000
+    });
+  }
+
+  function onFix(pos) {
+    var s = pos.coords.speed;
+    var acc = pos.coords.accuracy;
+    // Ungültige Werte werden nicht gesendet: der micro:bit erkennt den Ausfall selbst
+    if (s === null || s === undefined || !isFinite(s) || (acc && acc > 100)) return;
+    state.ist = s * 3.6;
+    state.lastFix = Date.now();
+    if (state.connected) send("V" + Math.round(state.ist * 10));
+    render();
+  }
+
+  function onGpsError(err) {
+    if (err && err.code === 1) {
+      say("Standortzugriff verweigert. Bitte in den Browser-Einstellungen erlauben.", true);
+    }
+  }
+
+  function gpsOk() { return Date.now() - state.lastFix < 2000; }
+
+  /* ---------- Display an lassen ---------- */
+  async function requestWakeLock() {
+    try {
+      if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+    } catch (e) { /* nicht kritisch */ }
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && state.connected) requestWakeLock();
+  });
+
+  /* ---------- Bedienung ---------- */
+  ui.connect.addEventListener("click", function () {
+    if (state.connected && device && device.gatt.connected) {
+      send("R0");
+      setTimeout(function () { device.gatt.disconnect(); }, 150);
+    } else {
+      connect();
+    }
+  });
+
+  ui.run.addEventListener("click", function () {
+    if (!state.connected) return;
+    state.lockUntil = Date.now() + 1500;
+    if (!state.running) {
+      if (!gpsOk()) { say("Ohne GPS-Signal kann der Regler nicht starten.", true); return; }
+      sendParams();
+      send("R1");
+      state.running = true;
+      say("Regler läuft.");
+    } else {
+      send("R0");
+      state.running = false;
+      say("Regler gestoppt.");
+    }
+    render();
+  });
+
+  function changeSoll(delta) {
+    ui.soll.value = clamp(Math.round((num(ui.soll) + delta) * 10) / 10, 0, 250);
+    onSollChanged();
+  }
+  function onSollChanged() { saveSettings(); sendSoll(); }
+
+  ui.minus.addEventListener("click", function () { changeSoll(-1); });
+  ui.plus.addEventListener("click", function () { changeSoll(1); });
+  ui.soll.addEventListener("change", function () {
+    ui.soll.value = clamp(num(ui.soll), 0, 250);
+    onSollChanged();
+  });
+  [ui.kp, ui.ki, ui.kd].forEach(function (el) {
+    el.addEventListener("change", function () {
+      el.value = clamp(num(el), 0, 99);
+      saveSettings();
+      if (state.connected) sendParams();
+    });
+  });
+
+  /* ---------- Anzeige ---------- */
+  function setChip(el, stateName, text) {
+    el.setAttribute("data-state", stateName);
+    el.textContent = text;
+  }
+
+  function render() {
+    var gps = gpsOk();
+
+    setChip(ui.chipBt, state.connected ? "ok" : "off", state.connected ? "Bluetooth verbunden" : "Bluetooth getrennt");
+    setChip(ui.chipGps, gps ? "ok" : (state.connected ? "warn" : "off"), gps ? "GPS gültig" : "GPS kein Signal");
+
+    var switchOff = state.connected && state.mbStatus === 3;
+    if (switchOff) setChip(ui.chipReg, "stop", "Freigabe fehlt (P1 nach GND)");
+    else if (!state.running) setChip(ui.chipReg, "off", "Regler aus");
+    else if (state.mbStatus === 2) setChip(ui.chipReg, "warn", "GPS-Ausfall, Stellung wird gehalten");
+    else setChip(ui.chipReg, "ok", "Regler regelt");
+
+    ui.connect.textContent = state.connected ? "Trennen" : "Mit micro:bit verbinden";
+    ui.connect.className = state.connected ? "btn" : "btn primary";
+
+    if (gps && state.ist !== null) {
+      ui.ist.className = "value";
+      ui.ist.innerHTML = state.ist.toFixed(1) + '<span class="unit">km/h</span>';
+    } else {
+      ui.ist.className = "value off";
+      ui.ist.innerHTML = '–<span class="unit">km/h</span>';
+    }
+
+    var pct = state.running ? state.stellung : 0;
+    ui.pct.textContent = Math.round(pct) + " %";
+    ui.meter.style.width = pct + "%";
+    ui.meter.className = (state.running && state.mbStatus === 2) ? "held" : "";
+    ui.meterWrap.setAttribute("aria-valuenow", String(Math.round(pct)));
+
+    ui.run.disabled = !state.connected || switchOff || (!state.running && !gps);
+    ui.run.textContent = state.running ? "Regler stoppen" : "Regler starten";
+    ui.run.className = state.running ? "btn stop" : "btn primary";
+  }
+
+  /* ---------- Takt: Lebenszeichen und Aktualisierung ---------- */
+  setInterval(function () {
+    if (state.connected) send("H");
+    render();
+  }, 500);
+
+  window.addEventListener("beforeunload", function () {
+    if (state.connected) send("R0");
+  });
+
+  loadSettings();
+  render();
+})();
+</script>
+</body>
+</html>

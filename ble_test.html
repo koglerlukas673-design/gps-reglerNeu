@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>micro:bit Verbindungstest</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg:#f4f5f2; --ink:#1b2320; --line:#c6ccc3; --accent:#0e5a6b; --on:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151b1a; --ink:#e7ece8; --line:#33403d; --accent:#5bb6c9; --on:#0c1f24; }
+  }
+  body { margin:0; padding:1rem; background:var(--bg); color:var(--ink);
+         font:16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size:1.15rem; margin:0 0 0.8rem; }
+  .grid { display:grid; gap:0.5rem; max-width:30rem; }
+  button { min-height:3rem; border-radius:0.5rem; border:1px solid var(--line);
+           background:var(--accent); color:var(--on); font:inherit; font-weight:600; }
+  button.plain { background:transparent; color:var(--ink); }
+  label { display:flex; gap:0.5rem; align-items:center; }
+  select { font:inherit; padding:0.4rem; }
+  #status { font-weight:650; margin:0.6rem 0; }
+  #log { max-width:30rem; white-space:pre-wrap; font:13px/1.4 ui-monospace, Menlo, Consolas, monospace;
+         border:1px solid var(--line); border-radius:0.5rem; padding:0.6rem; min-height:12rem; }
+</style>
+</head>
+<body>
+<h1>micro:bit Verbindungstest</h1>
+<div class="grid">
+  <button id="b1">1. Verbinden</button>
+  <button id="b2">2. Benachrichtigungen einschalten</button>
+  <label>Schreibart
+    <select id="mode">
+      <option value="nores">ohne Antwort</option>
+      <option value="res">mit Antwort</option>
+    </select>
+  </label>
+  <button id="b3">3. Eine Zeile senden (H)</button>
+  <button id="b4">4. Lebenszeichen alle 500 ms: aus</button>
+  <button id="b5" class="plain">Trennen</button>
+</div>
+<div id="status">Nicht verbunden</div>
+<div id="log"></div>
+
+<script>
+(function () {
+  "use strict";
+  var NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+  var RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+  var TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+  var $ = function (id) { return document.getElementById(id); };
+  var dev = null, rx = null, tx = null, t0 = 0, beat = null, tick = null;
+
+  function log(text) {
+    var s = t0 ? ((Date.now() - t0) / 1000).toFixed(1) + " s  " : "        ";
+    $("log").textContent += s + text + "\n";
+  }
+
+  function setStatus() {
+    var on = dev && dev.gatt && dev.gatt.connected;
+    $("status").textContent = on
+      ? "Verbunden seit " + ((Date.now() - t0) / 1000).toFixed(0) + " s"
+      : "Nicht verbunden";
+  }
+
+  function stopBeat() {
+    if (beat) { clearInterval(beat); beat = null; }
+    $("b4").textContent = "4. Lebenszeichen alle 500 ms: aus";
+  }
+
+  async function write(text) {
+    if (!rx) { log("Nicht verbunden."); return; }
+    var data = new TextEncoder().encode(text + "\n");
+    try {
+      if ($("mode").value === "res" || !rx.writeValueWithoutResponse) await rx.writeValue(data);
+      else await rx.writeValueWithoutResponse(data);
+    } catch (e) {
+      log("Schreiben fehlgeschlagen: " + e.name + " " + e.message);
+    }
+  }
+
+  $("b1").addEventListener("click", async function () {
+    if (!navigator.bluetooth) { log("Web Bluetooth fehlt in diesem Browser."); return; }
+    try {
+      $("log").textContent = "";
+      t0 = 0;
+      log("Gerät wird gesucht ...");
+      dev = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "BBC micro:bit" }], optionalServices: [NUS]
+      });
+      log("Gewählt: " + dev.name);
+      dev.addEventListener("gattserverdisconnected", function () {
+        log("*** Verbindung vom Gerät getrennt ***");
+        stopBeat();
+        setStatus();
+      });
+      var server = await dev.gatt.connect();
+      t0 = Date.now();
+      log("GATT verbunden");
+      var svc = await server.getPrimaryService(NUS);
+      log("UART-Dienst gefunden");
+      var chars = await svc.getCharacteristics();
+      rx = null; tx = null;
+      chars.forEach(function (c) {
+        var p = c.properties;
+        var names = [];
+        ["read", "write", "writeWithoutResponse", "notify", "indicate"].forEach(function (k) { if (p[k]) names.push(k); });
+        log("Kennung " + c.uuid.slice(0, 8) + ": " + names.join(", "));
+        if ((p.notify || p.indicate) && !tx) tx = c;
+        else if ((p.write || p.writeWithoutResponse) && !rx) rx = c;
+      });
+      if (!rx || !tx) throw new Error("UART-Kennungen nicht gefunden");
+      log("Schreiben: " + rx.uuid.slice(0, 8) + ", Melden: " + tx.uuid.slice(0, 8));
+      tx.addEventListener("characteristicvaluechanged", function (ev) {
+        log("Empfangen: " + JSON.stringify(new TextDecoder().decode(ev.target.value)));
+      });
+      log("Merkmale gefunden (RX/TX). Jetzt nichts tun und beobachten.");
+      if (!tick) tick = setInterval(setStatus, 1000);
+    } catch (e) {
+      log("Fehler: " + e.name + " " + e.message);
+    }
+    setStatus();
+  });
+
+  $("b2").addEventListener("click", async function () {
+    if (!tx) { log("Erst verbinden."); return; }
+    try { await tx.startNotifications(); log("Benachrichtigungen eingeschaltet"); }
+    catch (e) { log("Benachrichtigungen fehlgeschlagen: " + e.name + " " + e.message); }
+  });
+
+  $("b3").addEventListener("click", async function () {
+    await write("H");
+    log("H gesendet");
+  });
+
+  $("b4").addEventListener("click", function () {
+    if (beat) { stopBeat(); log("Lebenszeichen aus"); return; }
+    if (!rx) { log("Erst verbinden."); return; }
+    beat = setInterval(function () { write("H"); }, 500);
+    $("b4").textContent = "4. Lebenszeichen alle 500 ms: an";
+    log("Lebenszeichen an");
+  });
+
+  $("b5").addEventListener("click", function () {
+    stopBeat();
+    if (dev && dev.gatt.connected) dev.gatt.disconnect();
+  });
+})();
+</script>
+</body>
+</html>
